@@ -17,6 +17,7 @@ import Fastify from "fastify";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import { installModuleAliasHook } from "./module";
+import { glob } from "glob";
 
 type ServerOptions = {
   host: string;
@@ -695,8 +696,21 @@ async function startIpcBridgeServer(options: ServerOptions): Promise<void> {
     version: packageJson.version,
   };
 
-  // The upstream entrypoint initializes network policy and starts the app once.
-  require(path.resolve(__dirname, "../../scratch/asar", packageJson.main));
+  const matches = await glob("../../scratch/asar/.vite/build/main-*.js", {
+    nodir: true,
+    cwd: __dirname,
+  });
+
+  if (matches.length === 0) {
+    throw new Error("no main bundle found");
+  }
+
+  if (matches.length > 1) {
+    throw new Error("multiple main bundles found");
+  }
+
+  const module = require(matches[0]!);
+  module.runMainAppStartup();
 }
 
 async function main(args: string[]) {
