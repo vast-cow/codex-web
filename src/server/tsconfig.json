@@ -9,7 +9,6 @@
     // See also https://aka.ms/tsconfig/module
     "module": "nodenext",
     "target": "esnext",
-    "resolveJsonModule": true,
     "types": [],
     // For nodejs:
     // "lib": ["esnext"],

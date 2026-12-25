@@ -1,5 +1,3 @@
-import { serialize, deserialize } from "@ungap/structured-clone";
-import electronVersions from "../electron-versions.json";
 import {
   mapBrowserPathToInitialRoute,
   mapMemoryPathToBrowserPath,
@@ -31,8 +29,7 @@ type RendererToMainMessage =
   | {
       type: "message-port-message";
       portId: string;
-      data: ReturnType<typeof serialize>;
-      portIds: string[];
+      data: unknown;
     }
   | {
       type: "message-port-close";
@@ -51,12 +48,6 @@ type RendererToMainMessage =
     };
 
 type MainToRendererMessage =
-  | {
-      type: "ipc-main-post-message";
-      channel: string;
-      message: ReturnType<typeof serialize>;
-      portIds: string[];
-    }
   | {
       type: "ipc-main-event";
       channel: string;
@@ -89,8 +80,7 @@ type MainToRendererMessage =
   | {
       type: "message-port-message";
       portId: string;
-      data: ReturnType<typeof serialize>;
-      portIds: string[];
+      data: unknown;
     }
   | {
       type: "message-port-close";
@@ -171,75 +161,18 @@ function unimplemented(method: string): never {
   throw new Error(`[electron-stub] ${method} is not implemented`);
 }
 
-export function emitRendererEvent(
-  channel: string,
-  args: unknown[],
-  ports: MessagePort[] = [],
-): void {
+export function emitRendererEvent(channel: string, args: unknown[]): void {
   const listeners = rendererListeners.get(channel);
   if (!listeners || listeners.size === 0) {
     return;
   }
-  const event = { sender: null, ports };
+  const event = { sender: null };
   for (const listener of listeners) {
     listener(event, ...args);
   }
 }
 
-function bindMessagePort(portId: string, port: MessagePort): void {
-  if (messagePorts.has(portId))
-    throw new Error("Duplicate transferred MessagePort id");
-  messagePorts.set(portId, port);
-  port.addEventListener("message", (event) => {
-    enqueueMessage({
-      type: "message-port-message",
-      portId,
-      data: serialize(event.data),
-      portIds: exportMessagePorts(event.ports),
-    });
-  });
-  const close = () => {
-    if (messagePorts.delete(portId)) {
-      port.close();
-      enqueueMessage({ type: "message-port-close", portId });
-    }
-  };
-  port.addEventListener("messageerror", close);
-  port.addEventListener("close", close);
-  port.start();
-}
-
-function exportMessagePorts(ports: readonly Transferable[]): string[] {
-  return ports.map((port) => {
-    if (!(port instanceof MessagePort)) {
-      throw new TypeError(
-        "Only MessagePort transfers are supported by the browser IPC bridge.",
-      );
-    }
-    const portId = `message_port_${nextRequestId()}`;
-    bindMessagePort(portId, structuredClone(port, { transfer: [port] }));
-    return portId;
-  });
-}
-
-function importMessagePorts(ids: string[]): MessagePort[] {
-  return ids.map((id) => {
-    const channel = new MessageChannel();
-    bindMessagePort(id, channel.port1);
-    return channel.port2;
-  });
-}
-
 function handleIncomingMessage(message: MainToRendererMessage): void {
-  if (message.type === "ipc-main-post-message") {
-    emitRendererEvent(
-      message.channel,
-      [deserialize(message.message)],
-      importMessagePorts(message.portIds),
-    );
-    return;
-  }
-
   if (message.type === "ipc-main-event") {
     emitRendererEvent(message.channel, message.args);
     return;
@@ -260,12 +193,7 @@ function handleIncomingMessage(message: MainToRendererMessage): void {
   }
 
   if (message.type === "message-port-message") {
-    messagePorts
-      .get(message.portId)
-      ?.postMessage(
-        deserialize(message.data),
-        importMessagePorts(message.portIds),
-      );
+    messagePorts.get(message.portId)?.postMessage(message.data);
     return;
   }
 
@@ -415,6 +343,21 @@ function isUnhandledAddWorkspaceRootOptionMessage(value: unknown): value is {
   );
 }
 
+function isOpenInBrowserMessage(value: unknown): value is {
+  type: "open-in-browser";
+  url: string;
+} {
+  return (
+    isRecord(value) &&
+    value.type === "open-in-browser" &&
+    typeof value.url === "string"
+  );
+}
+
+async function openLink({ url }: { url: string }): Promise<void> {
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 function requestWorkspaceDirectoryEntries(
   directoryPath: string | null,
 ): Promise<WorkspaceDirectoryEntries> {
@@ -435,10 +378,11 @@ const buildFlavor: "prod" | "dev" | "agent" | string = "prod";
 
 Object.assign(globalThis, {
   process: {
-    argv: [],
     arch: "arm64",
     platform: "darwin",
-    versions: { ...electronVersions },
+    versions: {
+      electron: "41.2.0",
+    },
   },
 });
 
@@ -468,9 +412,7 @@ window.__ELECTRON_SHIM__ = ((): ElectronShimState => {
         },
         desktopWindow: {
           ...services.desktopWindow,
-          async openLink({ url }: { url: string }): Promise<void> {
-            window.open(url, "_blank", "noopener,noreferrer");
-          },
+          openLink,
         },
       };
     },
@@ -530,6 +472,11 @@ window.__ELECTRON_SHIM__ = ((): ElectronShimState => {
 export const ipcRenderer = {
   invoke(channel: string, ...args: unknown[]): Promise<unknown> {
     if (channel === "codex_desktop:message-from-view" && args.length === 1) {
+      // Desktop 26.1007 sends links over IPC. Forwarding them would open them twice.
+      if (isOpenInBrowserMessage(args[0])) {
+        return openLink(args[0]);
+      }
+
       if (isLocalFilePickerMessage(args[0])) {
         return handleLocalFilePickerMessage(args[0]);
       }
@@ -601,39 +548,54 @@ export const ipcRenderer = {
     message: unknown,
     transfer?: Transferable[],
   ): void {
+    if (transfer && transfer.length > 0) {
+      const portIds = transfer.map((transferable) => {
+        if (!(transferable instanceof MessagePort)) {
+          throw new TypeError(
+            "Only MessagePort transfers are supported by the browser IPC bridge.",
+          );
+        }
+
+        const portId = `message_port_${nextRequestId()}`;
+        messagePorts.set(portId, transferable);
+        transferable.addEventListener("message", (event) => {
+          enqueueMessage({
+            type: "message-port-message",
+            portId,
+            data: event.data,
+          });
+        });
+        transferable.addEventListener("messageerror", () => {
+          messagePorts.delete(portId);
+          enqueueMessage({ type: "message-port-close", portId });
+        });
+        transferable.start();
+        return portId;
+      });
+
+      enqueueMessage({
+        type: "ipc-renderer-post-message",
+        channel,
+        message,
+        portIds,
+      });
+      return;
+    }
+
     enqueueMessage({
-      type: "ipc-renderer-post-message",
+      type: "ipc-renderer-send",
       channel,
-      message,
-      portIds: exportMessagePorts(transfer ?? []),
+      args: [message],
     });
   },
   sendSync(channel: string, ..._args: unknown[]): unknown {
-    if (channel === "codex_desktop:get-preload-bootstrap-info") {
+    if (channel === "codex_desktop:get-sentry-init-options") {
       return {
+        codexAppSessionId: "42626fde-7064-471f-b44d-b1a7ad849c7f",
         buildFlavor,
-        displays: [
-          {
-            widthDip: window.screen.width,
-            heightDip: window.screen.height,
-            scaleFactor: window.devicePixelRatio,
-          },
-        ],
-        sentryInitOptions: {
-          codexAppSessionId: "42626fde-7064-471f-b44d-b1a7ad849c7f",
-          buildFlavor,
-          buildNumber: null,
-          appVersion: __CODEX_APP_VERSION__,
-          enabled: false,
-        },
-      };
-    }
-
-    if (channel === "codex_desktop:get-initial-window-appearance") {
-      return {
-        systemThemeVariant: themeMediaQuery.matches ? "dark" : "light",
-        reducedMotionPreference: "system",
-        opaqueWindowSurfaceEnabled: true,
+        buildNumber: null,
+        appVersion: __CODEX_APP_VERSION__,
+        enabled: false,
       };
     }
 
@@ -661,10 +623,7 @@ export const ipcRenderer = {
       };
     }
 
-    if (
-      channel === "codex_desktop:get-initial-sidebar-bootstrap" ||
-      channel === "codex_desktop:take-initial-switch-status"
-    ) {
+    if (channel === "codex_desktop:get-initial-sidebar-bootstrap") {
       return null;
     }
 
@@ -672,7 +631,7 @@ export const ipcRenderer = {
       return themeMediaQuery.matches ? "dark" : "light";
     }
 
-    return unimplemented(`ipcRenderer.sendSync(${channel})`);
+    return unimplemented("ipcRenderer.sendSync");
   },
 };
 
