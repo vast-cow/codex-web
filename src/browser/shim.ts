@@ -626,12 +626,14 @@ export const ipcRenderer = {
           appVersion: __CODEX_APP_VERSION__,
           enabled: false,
         },
-        initialAppearance: {
-          systemThemeVariant: themeMediaQuery.matches ? "dark" : "light",
-          reducedMotionPreference: "system",
-          opaqueWindowSurfaceEnabled: true,
-        },
-        initialSwitchStatus: null,
+      };
+    }
+
+    if (channel === "codex_desktop:get-initial-window-appearance") {
+      return {
+        systemThemeVariant: themeMediaQuery.matches ? "dark" : "light",
+        reducedMotionPreference: "system",
+        opaqueWindowSurfaceEnabled: true,
       };
     }
 
@@ -687,5 +689,3 @@ export const webUtils = {
     return unimplemented("webUtils.getPathForFile");
   },
 };
-
-export const webFrame = {};

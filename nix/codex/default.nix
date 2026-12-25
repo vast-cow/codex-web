@@ -15,24 +15,24 @@ flake-utils.lib.eachSystem systems (
   system:
   let
     pkgs = import nixpkgs { inherit system; };
-    version = "0.177.1";
+    version = "0.176.0-alpha.10";
     platform =
       {
         aarch64-darwin = {
           npm = "darwin-arm64";
-          hash = "sha256-cAXhDPQd3meZPbYwU748eRvlrh60vAm1vxO31rtJcFs=";
+          hash = "sha256-QaSeFdQaSq6+VqHdelX/Eu7jeBG8X3KQy9j/Er4W6bo=";
         };
         x86_64-darwin = {
           npm = "darwin-x64";
-          hash = "sha256-oYLuvb1LPDFr6oBtYn6bgl5hIiFmHRqhNQy/AM55mo0=";
+          hash = "sha256-vUGqZpTl3sF8oYHKRLG0CHsls/3hAGxtrK2jsh/+PDY=";
         };
         aarch64-linux = {
           npm = "linux-arm64";
-          hash = "sha256-srvenmY2fsSZ2bWdvqwXV/VjSsLxxo9AxSqdyxqDJ1Y=";
+          hash = "sha256-wU8QGK/RaMDEg61ZjdXP0NyeH+dvpZdeUgLrncCpd+k=";
         };
         x86_64-linux = {
           npm = "linux-x64";
-          hash = "sha256-JrS3/c4SGewo3r7jIfoUctGCcsCKLKHI0EH4HdnCPrE=";
+          hash = "sha256-1Ca1H1nSl6vgA9tIm+5sCGM6nm/TqOmkDH3GGCcIAu8=";
         };
       }
       .${system};
