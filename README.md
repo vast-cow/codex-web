@@ -79,6 +79,18 @@ nix shell github:0xcaff/codex-web github:0xcaff/codex-web#codex_remote_proxy -c 
 '
 ```
 
+To connect over TCP to an existing app server that does not require an
+authentication token, run the following from this repository with `websocat` on
+your `PATH`.
+
+```bash
+export CODEX_PROXY_WS_URL=ws://127.0.0.1:4500
+export CODEX_CLI_PATH="$PWD/scripts/codex_remote_proxy"
+codex-web
+```
+
+Use `wss://` for TLS. Set only one of `CODEX_PROXY_WS_URL` and `CODEX_UNIX_SOCKET`.
+
 `codex app-server proxy --sock ...` is a raw stdio protocol bridge for another
 program to use; when run directly in a terminal it will wait for protocol input
 rather than opening an interactive prompt.

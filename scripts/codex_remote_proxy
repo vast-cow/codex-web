@@ -29,10 +29,25 @@ done
 
 # Ignore remaining args for ordinary proxied app-server connections.
 
+if [[ -n "${CODEX_PROXY_WS_URL:-}" && -n "${CODEX_UNIX_SOCKET:-}" ]]; then
+  echo "codex_remote_proxy requires exactly one of CODEX_PROXY_WS_URL and CODEX_UNIX_SOCKET" >&2
+  exit 64
+elif [[ -n "${CODEX_PROXY_WS_URL:-}" ]]; then
+  if [[ ! "$CODEX_PROXY_WS_URL" =~ ^wss?://[^/?#[:space:]]+([/?][^#[:space:]]*)?$ ]]; then
+    echo "CODEX_PROXY_WS_URL must be a ws:// or wss:// URL with a host" >&2
+    exit 64
+  fi
+  destination="$CODEX_PROXY_WS_URL"
+elif [[ -n "${CODEX_UNIX_SOCKET:-}" ]]; then
+  destination="ws-c:unix:${CODEX_UNIX_SOCKET}"
+else
+  echo "Set CODEX_PROXY_WS_URL to a ws:// or wss:// URL, or CODEX_UNIX_SOCKET to a Unix socket path" >&2
+  exit 64
+fi
+
 # Websocat defaults to 64KiB max message size, which causes warnings and
 # message splitting for larger app-server payloads. Use a safer default while
 # still allowing runtime override.
 CODEX_BUFFER_SIZE="${CODEX_BUFFER_SIZE:-104857600}"
-CODEX_UNIX_SOCKET="${CODEX_UNIX_SOCKET:?CODEX_UNIX_SOCKET must be set}"
 
-exec websocat -E -t -B "${CODEX_BUFFER_SIZE}" - "ws-c:unix:${CODEX_UNIX_SOCKET}"
+exec websocat -E -t -B "${CODEX_BUFFER_SIZE}" - "$destination"
